@@ -1,6 +1,7 @@
 import { type CfnResource, Stack } from "aws-cdk-lib";
 import { isRecord, UNKNOWN } from "../core/check.js";
 import { dynamodbAction } from "../core/operations.js";
+import { propertiesOf, UNEXPOSED } from "./properties.js";
 import { hasToken, parseRendered, settle, type Unparsed } from "./rendered-json.js";
 import type { Payload, RequestSource } from "./source.js";
 
@@ -19,18 +20,6 @@ interface Phase {
   readonly name: (typeof PHASES)[number];
   readonly resolved: unknown;
   readonly call: { parsed: unknown } | Unparsed;
-}
-
-/**
- * A resource's properties, or `undefined` if aws-cdk-lib stops exposing them.
- * `cfnProperties` is protected, and a generic `CfnResource` has no other way to
- * read its properties. Protected members are part of aws-cdk-lib's API, unlike
- * the `_`-prefixed internals, and the tests prove this one at the floor and at
- * the newest release: if it goes away, they fail.
- */
-function propertiesOf(resource: CfnResource): Record<string, unknown> | undefined {
-  const { cfnProperties: properties } = resource as unknown as { cfnProperties: unknown };
-  return isRecord(properties) ? properties : undefined;
 }
 
 /** The phases a resource defines. */
@@ -82,7 +71,7 @@ export const customResources: RequestSource = {
   read(resource) {
     const properties = propertiesOf(resource);
     if (properties === undefined) {
-      return { unreadable: "this aws-cdk-lib doesn't expose its properties (cfnProperties)" };
+      return { unreadable: UNEXPOSED };
     }
     const phases = phasesOf(resource, properties);
     const update = JSON.stringify(phases.find(({ name }) => name === "Update")?.resolved);
