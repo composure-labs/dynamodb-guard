@@ -1,4 +1,4 @@
-import { CfnParameter, Fn } from "aws-cdk-lib";
+import { CfnParameter, CfnResource, Fn, type Stack } from "aws-cdk-lib";
 import { Annotations, Match } from "aws-cdk-lib/assertions";
 import { CfnStateMachine, Map as MapState, Parallel } from "aws-cdk-lib/aws-stepfunctions";
 import {
@@ -289,6 +289,77 @@ describe("state machines", () => {
 
     expect(synth(app)).toThrow(
       /state "Delete" \(dynamodb:deleteItem\) Parameters:\n {2}ReturnValues: DeleteItem takes ReturnValues NONE or ALL_OLD, not "UPDATED_NEW"\./,
+    );
+  });
+
+  // #64: matched by type, so one declared without the L1 must be read the same.
+  describe("a plain CfnResource of the type", () => {
+    const plainMachine = (stack: Stack, properties: Record<string, unknown>) =>
+      new CfnResource(stack, "Plain", {
+        type: "AWS::StepFunctions::StateMachine",
+        properties: { RoleArn: ROLE_ARN, ...properties },
+      });
+    const reserved = updateTask({ UpdateExpression: "SET status = :v" });
+
+    it.each([
+      ["DefinitionString", JSON.stringify(definition(reserved))],
+      ["Definition", definition(reserved)],
+    ])("is checked through its %s", (property, value) => {
+      const { app, stack } = fixture();
+      plainMachine(stack, { [property]: value });
+      dynamodbExpressionPolicy(app);
+
+      expect(synth(app)).toThrow(
+        /Stack\/Plain: [^]*state "Task" \(dynamodb:updateItem\) Parameters:\n {2}UpdateExpression: "status" is a reserved word/,
+      );
+    });
+
+    it("skips a placeholder named in its DefinitionSubstitutions", () => {
+      const { app, stack } = fixture();
+      plainMachine(stack, {
+        DefinitionString: JSON.stringify(
+          definition(
+            updateTask({
+              ConditionExpression: "attribute_exists(${Attr})",
+              UpdateExpression: "SET status = :v",
+            }),
+          ),
+        ),
+        DefinitionSubstitutions: { Attr: "pk" },
+      });
+      dynamodbExpressionPolicy(app);
+
+      expect(synth(app)).toThrow(/UpdateExpression: "status" is a reserved word/);
+      expect(synth(app)).not.toThrow(/ConditionExpression/);
+    });
+
+    it("reports a definition in S3", () => {
+      const { app, stack } = fixture();
+      plainMachine(stack, { DefinitionS3Location: { Bucket: "b", Key: "k" } });
+      dynamodbExpressionPolicy(app, { reportUnchecked: true });
+
+      expect(synth(app)).not.toThrow();
+      Annotations.fromStack(stack).hasInfo(
+        "/Stack/Plain",
+        Match.stringLikeRegexp("definition is in S3"),
+      );
+    });
+  });
+
+  it("doesn't fail synth if cfnProperties ever goes away, and reports it when asked", () => {
+    class WithoutProperties extends CfnResource {
+      protected override get cfnProperties(): Record<string, unknown> {
+        return undefined as never;
+      }
+    }
+    const { app, stack } = fixture();
+    new WithoutProperties(stack, "Plain", { type: "AWS::StepFunctions::StateMachine" });
+    dynamodbExpressionPolicy(app, { reportUnchecked: true });
+
+    expect(synth(app)).not.toThrow();
+    Annotations.fromStack(stack).hasInfo(
+      "/Stack/Plain",
+      Match.stringLikeRegexp("doesn't expose its properties"),
     );
   });
 

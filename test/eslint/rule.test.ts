@@ -92,8 +92,121 @@ ruleTester.run("valid-expressions", rule, {
       name: "a transaction item's ReturnValues, which the SDK drops",
       code: `send({ TransactItems: [{ Put: { TableName: "t", Item: item, ReturnValues: "ALL_NEW" } }] });`,
     },
+    {
+      name: "a ternary between an expression and undefined, which sends none",
+      code: `new PutCommand({ TableName: "t", Item: item, ConditionExpression: create ? "attribute_not_exists(pk)" : undefined });`,
+    },
+    {
+      name: "two ternaries whose conditions may be related, so placeholders aren't judged across them",
+      code: `send({ TableName: "t", UpdateExpression: f ? "SET a = :v" : "REMOVE a", ConditionExpression: f ? "attribute_exists(b)" : "c = :v", ExpressionAttributeValues: { ":v": 1 } });`,
+    },
+    {
+      name: "a ternary with a branch the rule can't read",
+      code: `send({ TableName: "t", UpdateExpression: f ? "SET status = :a" : expression, ExpressionAttributeValues: { ":a": 1 } });`,
+    },
+    {
+      name: "a map from a const that is changed elsewhere, so it can't be read",
+      code: `const values = { ":a": 1 }; values[":b"] = 2; send({ TableName: "t", UpdateExpression: "SET x = :b", ExpressionAttributeValues: values });`,
+    },
+    {
+      name: "a map from a const passed elsewhere, which may change it",
+      code: `const values = { ":a": 1 }; extend(values); send({ TableName: "t", UpdateExpression: "SET x = :b", ExpressionAttributeValues: values });`,
+    },
+    {
+      name: "a map from an exported const, which another module may change",
+      code: `export const values = { ":a": 1 }; send({ TableName: "t", UpdateExpression: "SET x = :b", ExpressionAttributeValues: values });`,
+    },
+    {
+      name: "a map from a let",
+      code: `let values = { ":a": 1 }; send({ TableName: "t", UpdateExpression: "SET x = :b", ExpressionAttributeValues: values });`,
+    },
+    {
+      name: "a spread the rule can't read, which may define any placeholder",
+      code: `send({ TableName: "t", UpdateExpression: "SET x = :a, y = :b", ExpressionAttributeValues: { ":a": 1, ...more } });`,
+    },
+    {
+      name: "a name a later spread may replace, so its value isn't known",
+      code: `send({ TableName: "t", ProjectionExpression: "#a, b", ExpressionAttributeNames: { "#a": "b", ...more } });`,
+    },
+    {
+      name: "a map from a const shared by two requests",
+      code: `const base = { ":a": 1 }; send({ TableName: "t", UpdateExpression: "SET x = :a", ExpressionAttributeValues: base }); send({ TableName: "t", UpdateExpression: "SET x = :a, m = :m", ExpressionAttributeValues: { ...base, ":m": 2 } });`,
+    },
+    {
+      name: "#48: an IN list the code builds, with the rest of the expression valid",
+      code: "new ScanCommand({ TableName, FilterExpression: `#version = :zero AND taskType IN (${placeholders.join(', ')})`, ExpressionAttributeNames: { '#version': 'version' }, ExpressionAttributeValues: { ':zero': { N: '0' }, ...Object.fromEntries(entries) } });",
+    },
+    {
+      name: "an IN list after fixed operands, whose placeholders the literal map lists",
+      code: "send({ TableName: 't', FilterExpression: `a IN (:x, ${more}) AND b = :y`, ExpressionAttributeValues: { ':x': 1, ':y': 2, ':z': 3 } });",
+    },
   ],
   invalid: [
+    {
+      name: "a reserved word beside an IN list the code builds",
+      code: "send({ TableName: 't', FilterExpression: `status = :s AND t IN (${list})`, ExpressionAttributeValues: { ':s': 1, ...rest } });",
+      errors: [{ messageId: "reserved-word" }],
+    },
+    {
+      name: "an undefined placeholder beside an IN list, though entries may go to the list",
+      code: "send({ TableName: 't', FilterExpression: `a IN (${list}) AND b = :y`, ExpressionAttributeValues: { ':x': 1 } });",
+      errors: [{ messageId: "undefined-alias" }],
+    },
+    {
+      name: "an unused entry beside a template literal with nothing interpolated",
+      code: "send({ TableName: 't', UpdateExpression: `SET a = :a`, ExpressionAttributeValues: { ':a': 1, ':b': 2 } });",
+      errors: [{ messageId: "unused-alias" }],
+    },
+    {
+      name: "an interpolation outside an IN list",
+      code: "send({ TableName: 't', FilterExpression: `t IN (${list}) AND ${other} = :s`, ExpressionAttributeValues: { ':s': 1 } });",
+      errors: [{ messageId: "dynamic" }],
+    },
+    {
+      name: "a placeholder a map from a const doesn't define",
+      code: `const values = { ":a": 1 }; send({ TableName: "t", UpdateExpression: "SET x = :b", ExpressionAttributeValues: values });`,
+      errors: [{ messageId: "undefined-alias" }, { messageId: "unused-alias" }],
+    },
+    {
+      name: "a placeholder a spread of a const doesn't define",
+      code: `const values = { ":a": 1 }; send({ TableName: "t", UpdateExpression: "SET x = :a, y = :b", ExpressionAttributeValues: { ...values } });`,
+      errors: [{ messageId: "undefined-alias" }],
+    },
+    {
+      name: "a listed entry unused, beside a spread the rule can't read",
+      code: `send({ TableName: "t", UpdateExpression: "SET x = :a", ExpressionAttributeValues: { ":w": 1, ...Object.fromEntries(more) } });`,
+      errors: [{ messageId: "unused-alias" }],
+    },
+    {
+      name: "a name from a const in a nested scope, resolved",
+      code: `const names = { "#s": "status" }; function f() { return send({ TableName: "t", ProjectionExpression: "#s, status", ExpressionAttributeNames: names }); }`,
+      errors: [{ messageId: "reserved-word" }, { messageId: "overlapping-paths" }],
+    },
+    {
+      name: "a reserved word in one branch of a ternary, reported in that branch",
+      code: `send({ TableName: "t", UpdateExpression: f ? "SET a = :a" : "SET status = :a", ExpressionAttributeValues: { ":a": 1 } });`,
+      errors: [{ messageId: "reserved-word", column: 66, endColumn: 72 }],
+    },
+    {
+      name: "a placeholder one branch of a ternary leaves unused",
+      code: `send({ TableName: "t", UpdateExpression: f ? "SET a = :a, m = :m" : "SET a = :a REMOVE m", ExpressionAttributeValues: { ":a": a, ":m": m } });`,
+      errors: [{ messageId: "unused-alias" }],
+    },
+    {
+      name: "a nested ternary's last branch, which uses :c in place of :a",
+      code: `send({ TableName: "t", UpdateExpression: f ? "SET a = :a" : g ? "SET b = :a" : "SET c = :c", ExpressionAttributeValues: { ":a": 1 } });`,
+      errors: [{ messageId: "undefined-alias" }, { messageId: "unused-alias" }],
+    },
+    {
+      name: "a name only the branch that sends an expression uses",
+      code: `send({ TableName: "t", UpdateExpression: "SET a = :a", ConditionExpression: f ? "attribute_exists(#pk)" : undefined, ExpressionAttributeNames: { "#pk": "pk" }, ExpressionAttributeValues: { ":a": 1 } });`,
+      errors: [{ messageId: "unused-alias" }],
+    },
+    {
+      name: "a finding outside the ternary, reported once",
+      code: `send({ TableName: "t", UpdateExpression: f ? "SET a = :a" : "SET b = :a", ConditionExpression: "attribute_exists(data)", ExpressionAttributeValues: { ":a": 1 } });`,
+      errors: [{ messageId: "reserved-word" }],
+    },
     {
       name: "#627: a reserved word two characters from an aliased one",
       code: `await client.send(new UpdateCommand({
