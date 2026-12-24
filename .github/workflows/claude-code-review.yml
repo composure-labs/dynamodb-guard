@@ -14,8 +14,10 @@ jobs:
   claude-review:
     # Only review PRs from owners, maintainers and regular contributors, and
     # not runs a bot triggered (Dependabot counts as a contributor; the action
-    # refuses bot actors).
+    # refuses bot actors). Not forks: GitHub gives their runs no secrets, so the
+    # review could only fail.
     if: |
+      github.event.pull_request.head.repo.full_name == github.repository &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"]'), github.event.pull_request.author_association) &&
       github.event.sender.type != 'Bot'
 
@@ -38,6 +40,10 @@ jobs:
         uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Never load a fork's code into a job that holds credentials, even when
+          # a maintainer triggers it. Explicit, so an upgrade can't change them.
+          allow_fork_prs: "false"
+          restrict_untrusted_prs: "true"
           plugin_marketplaces: "https://github.com/anthropics/claude-code.git"
           plugins: "code-review@claude-code-plugins"
           prompt: "/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
