@@ -40,6 +40,10 @@ jobs:
         uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Never load a fork's code into a job that holds credentials, even when
+          # a maintainer triggers it. Explicit, so an upgrade can't change them.
+          allow_fork_prs: "false"
+          restrict_untrusted_prs: "true"
 
           # This is an optional setting that allows Claude to read CI results on PRs
           additional_permissions: |
