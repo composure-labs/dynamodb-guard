@@ -17,7 +17,7 @@ jobs:
     # refuses bot actors). Not forks: GitHub gives their runs no secrets, so the
     # review could only fail.
     if: |
-      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"]'), github.event.pull_request.author_association) &&
       github.event.sender.type != 'Bot'
 
